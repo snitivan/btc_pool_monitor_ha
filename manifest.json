@@ -1,0 +1,11 @@
+{
+  "domain": "btc_pool_monitor",
+  "name": "BTC Pool Monitor",
+  "codeowners": ["@ivan"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/your-repo/btc_pool_monitor",
+  "iot_class": "cloud_polling",
+  "version": "1.1.0",
+  "requirements": []
+}
