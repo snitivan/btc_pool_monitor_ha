@@ -1,0 +1,24 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Настройка BTC Pool Monitor",
+        "description": "Добавьте локацию для мониторинга. Данные берём с pool.api.btc.com",
+        "data": {
+          "location_name": "Название локации (например: Завод)",
+          "puid": "PUID (ID пула, например: 718864)",
+          "access_key": "Access Key (из личного кабинета BTC.com)",
+          "scan_interval": "Интервал опроса (секунды, 60-3600)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Не удалось подключиться к API. Проверьте сеть.",
+      "invalid_auth": "Неверный Access Key или PUID.",
+      "unknown": "Неизвестная ошибка. Проверьте логи."
+    },
+    "abort": {
+      "already_configured": "Эта локация уже добавлена."
+    }
+  }
+}
