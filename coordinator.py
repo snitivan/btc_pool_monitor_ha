@@ -9,40 +9,28 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import EARN_STATS_URL, WORKER_STATS_URL
+from .const import COINGECKO_URL, EARN_STATS_URL, WORKER_STATS_URL
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def _clean_and_parse_float(value: Any) -> float:
-    """
-    Максимально надежный парсер чисел из API.
-    Вырезает все лишние символы (пробелы, невидимые символы, буквы), 
-    оставляя только цифры, точку и минус.
-    """
+    """Максимально надежный парсер чисел из API."""
     if value is None or value == "":
         return 0.0
-    
-    # Преобразуем в строку и удаляем всё, кроме цифр, точки и минуса
     cleaned = re.sub(r'[^\d.\-]', '', str(value))
-    
-    # Защита от множественных точек (оставляем только первую)
     parts = cleaned.split('.')
     if len(parts) > 2:
         cleaned = parts[0] + '.' + ''.join(parts[1:])
-        
     if not cleaned or cleaned == "-" or cleaned == ".":
         return 0.0
-        
     try:
         return float(cleaned)
     except ValueError:
-        _LOGGER.debug("Не удалось распарсить число из: %r", value)
         return 0.0
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
-    """Безопасное преобразование в int через надежный float-парсер."""
     try:
         return int(_clean_and_parse_float(value))
     except (ValueError, TypeError):
@@ -50,7 +38,6 @@ def _safe_int(value: Any, default: int = 0) -> int:
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
-    """Безопасное преобразование в float."""
     result = _clean_and_parse_float(value)
     return result if result != 0.0 else default
 
@@ -82,45 +69,50 @@ class BtcPoolCoordinator(DataUpdateCoordinator):
         params = {"access_key": self.access_key, "puid": self.puid}
 
         try:
+            # 3 параллельных запроса: worker stats, earn stats, BTC/USD rate
             async with (
                 self._session.get(WORKER_STATS_URL, params=params) as resp1,
                 self._session.get(EARN_STATS_URL, params=params) as resp2,
+                self._session.get(COINGECKO_URL, params={"ids": "bitcoin", "vs_currencies": "usd"}) as resp3,
             ):
                 if resp1.status != 200 or resp2.status != 200:
-                    raise UpdateFailed(f"API error: {resp1.status}/{resp2.status}")
+                    raise UpdateFailed(f"CloverPool API error: {resp1.status}/{resp2.status}")
+                if resp3.status != 200:
+                    _LOGGER.warning("CoinGecko API error: %s", resp3.status)
+                    btc_usd_rate = 0.0
+                else:
+                    coingecko_data = await resp3.json()
+                    btc_usd_rate = _safe_float(coingecko_data.get("bitcoin", {}).get("usd"))
 
                 worker_data = await resp1.json()
                 earn_data = await resp2.json()
 
             if "data" not in worker_data or "data" not in earn_data:
-                raise UpdateFailed("Invalid API response structure")
+                raise UpdateFailed("Invalid CloverPool API response structure")
 
             worker = worker_data["data"]
             earn = earn_data["data"]
 
-            # --- АДАПТИВНЫЙ ПАРСИНГ ХЕШРЕЙТА ---
-            # CloverPool может отдавать shares_1d как строку "330.2" или как объект {"size": "330.2"}
+            # Адаптивный парсинг хешрейта
             raw_24h = worker.get("shares_1d")
             if isinstance(raw_24h, dict):
                 hashrate_24h = _safe_float(raw_24h.get("size"))
             else:
                 hashrate_24h = _safe_float(raw_24h)
 
-            # Логируем сырые данные для отладки (видно в логах HA при уровне DEBUG)
-            _LOGGER.debug("Raw Worker Data: %s", worker)
-            _LOGGER.debug("Raw Earn Data: %s", earn)
-            
             return {
+                # Базовые данные майнинга
                 "hashrate_15m": _safe_float(worker.get("shares_15m")),
                 "hashrate_24h": hashrate_24h,
                 "workers_active": _safe_int(worker.get("workers_active")),
                 "workers_inactive": _safe_int(worker.get("workers_inactive")),
                 "workers_dead": _safe_int(worker.get("workers_dead")),
-                # Делим на 100_000_000, так как API отдает сатоши (даже если это float-строка)
                 "earnings_today": _clean_and_parse_float(earn.get("earnings_today")) / 100_000_000,
                 "earnings_yesterday": _clean_and_parse_float(earn.get("earnings_yesterday")) / 100_000_000,
                 "total_paid": _clean_and_parse_float(earn.get("total_paid")) / 100_000_000,
                 "unpaid": _clean_and_parse_float(earn.get("unpaid")) / 100_000_000,
+                # Курс BTC/USD (для финансовых сенсоров)
+                "btc_usd_rate": btc_usd_rate,
             }
             
         except aiohttp.ClientError as err:
