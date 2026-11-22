@@ -4,7 +4,7 @@
   "codeowners": ["@ivan"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/your-repo/btc_pool_monitor",
+  "documentation": "https://github.com/snitivan/btc_pool_monitor_ha",
   "iot_class": "cloud_polling",
   "version": "1.1.0",
   "requirements": []
