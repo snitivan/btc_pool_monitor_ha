@@ -18,14 +18,6 @@
         "data": {
           "access_key": "Access Key"
         }
-      },
-      "init": {
-        "title": "BTC Pool Monitor settings",
-        "data": {
-          "scan_interval": "Polling interval (seconds, 60-3600)",
-          "usd_rub_sensor": "USD/RUB rate sensor entity_id (e.g. sensor.cbr_usd_rate)",
-          "fetch_rate": "Fetch BTC/USD rate (CoinGecko) and enable USD/RUB sensors"
-        }
       }
     },
     "error": {

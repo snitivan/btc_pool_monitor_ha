@@ -28,7 +28,9 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 
-def _resolve_access_key(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
+async def _async_resolve_access_key(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> str | None:
     """Resolve the access key.
 
     Priority:
@@ -37,18 +39,24 @@ def _resolve_access_key(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
          moves it into secrets on first setup)
     """
     secret_name = f"{SECRET_PREFIX}{entry.unique_id or entry.entry_id}"
-    try:
-        secrets_file = str(hass.config.path("secrets.yaml"))
+    secrets_file = str(hass.config.path("secrets.yaml"))
+
+    def _load_secret() -> str | None:
         if os.path.isfile(secrets_file):
             from homeassistant.util import yaml as yaml_util
 
             secrets = yaml_util.load_yaml(secrets_file)
             if isinstance(secrets, dict) and secret_name in secrets:
                 return str(secrets[secret_name])
+        return None
+
+    try:
+        secret = await hass.async_add_executor_job(_load_secret)
     except Exception:  # pylint: disable=broad-except
         _LOGGER.debug("Could not read secrets.yaml for %s", secret_name)
+        secret = None
 
-    return entry.data.get(CONF_ACCESS_KEY)
+    return secret or entry.data.get(CONF_ACCESS_KEY)
 
 
 async def _async_cleanup_legacy_entities(hass: HomeAssistant) -> None:
@@ -74,7 +82,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BTC Pool Monitor from a config entry."""
     await _async_cleanup_legacy_entities(hass)
 
-    access_key = _resolve_access_key(hass, entry)
+    access_key = await _async_resolve_access_key(hass, entry)
     if not access_key:
         raise ConfigEntryAuthFailed(
             "Access key not found (secrets.yaml or config entry). "
@@ -149,3 +157,67 @@ def _remove_secret_line(secrets_file: str, name: str) -> None:
     if len(kept) != len(lines):
         with open(secrets_file, "w", encoding="utf-8") as fh:
             fh.writelines(kept)
+
+
+def _write_secret_line(secrets_file: str, name: str, value: str) -> None:
+    """Append/replace one key in secrets.yaml (sync, runs in executor)."""
+    # В YAML одинарная кавычка внутри single-quoted строки экранируется удвоением
+    escaped = value.replace("'", "''")
+    lines: list[str] = []
+    replaced = False
+    if os.path.isfile(secrets_file):
+        with open(secrets_file, "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip().startswith(f"{name}:"):
+                    lines.append(f"{name}: '{escaped}'\n")
+                    replaced = True
+                else:
+                    lines.append(line)
+    if not replaced:
+        lines.append(f"{name}: '{escaped}'\n")
+    with open(secrets_file, "w", encoding="utf-8") as fh:
+        fh.writelines(lines)
+
+
+async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+    """Migrate old entry to the new version (v2: key in secrets).
+
+    HA вызывает эту функцию на уровне модуля интеграции, а не на config flow.
+    """
+    _LOGGER.debug("Migrating %s from version %s", DOMAIN, config_entry.version)
+
+    if config_entry.version > 2:
+        # Downgrade is not supported.
+        return False
+
+    if config_entry.version == 1:
+        data = {**config_entry.data}
+        access_key = data.pop(CONF_ACCESS_KEY, None)
+        if access_key:
+            secret_name = (
+                f"{SECRET_PREFIX}{config_entry.unique_id or config_entry.entry_id}"
+            )
+            try:
+                await hass.async_add_executor_job(
+                    _write_secret_line,
+                    str(hass.config.path("secrets.yaml")),
+                    secret_name,
+                    access_key,
+                )
+            except OSError as err:
+                _LOGGER.warning(
+                    "Could not persist secret %s to secrets.yaml (%s); "
+                    "keeping it in config entry data",
+                    secret_name,
+                    err,
+                )
+                data[CONF_ACCESS_KEY] = access_key
+        data[CONF_FETCH_RATE] = data.get(CONF_FETCH_RATE, True)
+        hass.config_entries.async_update_entry(
+            config_entry, data=data, version=2, minor_version=1
+        )
+
+    _LOGGER.info(
+        "Migration of %s to version %s successful", DOMAIN, config_entry.version
+    )
+    return True

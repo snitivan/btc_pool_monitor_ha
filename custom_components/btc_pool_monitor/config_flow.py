@@ -14,14 +14,16 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from . import _write_secret_line as write_secret_line
 from .const import (
-    BASE_URL,
     CONF_ACCESS_KEY,
     CONF_LOCATION_NAME,
     CONF_FETCH_RATE,
     CONF_PUID,
     CONF_SCAN_INTERVAL,
+    CONF_USD_RUB_SENSOR,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_USD_RUB_SENSOR,
     DOMAIN,
     SECRET_PREFIX,
     WORKER_STATS_URL,
@@ -201,43 +203,8 @@ class BtcPoolMonitorConfigFlow(
     def _write_secret_line(self, name: str, value: str) -> None:
         """Append/replace one key in secrets.yaml (sync, runs in executor)."""
         secrets_file = os.path.join(str(self.hass.config.path("")), "secrets.yaml")
-        lines: list[str] = []
-        replaced = False
-        if os.path.isfile(secrets_file):
-            with open(secrets_file, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    if line.strip().startswith(f"{name}:"):
-                        lines.append(f"{name}: '{value}'\n")
-                        replaced = True
-                    else:
-                        lines.append(line)
-        if not replaced:
-            lines.append(f"{name}: '{value}'\n")
-        with open(secrets_file, "w", encoding="utf-8") as fh:
-            fh.writelines(lines)
+        write_secret_line(secrets_file, name, value)
 
-
-    async def async_migrate_entry(
-        self, hass: HomeAssistant, config_entry: config_entries.ConfigEntry
-    ) -> bool:
-        """Migrate old entry to the new version (v2: key in secrets)."""
-        _LOGGER.debug("Migrating %s from version %s", DOMAIN, config_entry.version)
-
-        if config_entry.version > self.VERSION:
-            # Downgrade is not supported.
-            return False
-
-        if config_entry.version == 1:
-            data = {**config_entry.data}
-            access_key = data.pop(CONF_ACCESS_KEY, None)
-            if access_key:
-                await self._async_store_secret(config_entry, access_key)
-            data[CONF_FETCH_RATE] = data.get(CONF_FETCH_RATE, True)
-            config_entry.version = self.VERSION
-            hass.config_entries.async_update_entry(config_entry, data=data)
-
-        _LOGGER.info("Migration of %s to version %s successful", DOMAIN, self.VERSION)
-        return True
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

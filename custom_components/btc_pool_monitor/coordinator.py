@@ -1,5 +1,6 @@
 """Data coordinator for CloverPool API."""
 import asyncio
+import inspect
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -160,12 +161,15 @@ class BtcPoolCoordinator(DataUpdateCoordinator):
                     self._session.get(EARN_STATS_URL, params=params),
                     return_exceptions=True,
                 )
-                for resp in results:
-                    if isinstance(resp, BaseException):
-                        raise resp
 
-            resp1, resp2 = results
+            # Закрываем все полученные ответы, даже если один из запросов
+            # упал, иначе соединение утекает ("Unclosed response").
+            responses = [r for r in results if not isinstance(r, BaseException)]
             try:
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+                resp1, resp2 = results
                 if resp1.status in (401, 403):
                     raise ConfigEntryAuthFailed(
                         f"CloverPool rejected credentials ({resp1.status}/{resp2.status})"
@@ -177,8 +181,8 @@ class BtcPoolCoordinator(DataUpdateCoordinator):
                 worker_data = await resp1.json()
                 earn_data = await resp2.json()
             finally:
-                resp1.close()
-                resp2.close()
+                for resp in responses:
+                    resp.close()
 
             btc_usd_rate = (
                 await _async_get_btc_usd_rate(
@@ -228,7 +232,11 @@ class BtcPoolCoordinator(DataUpdateCoordinator):
     async def async_shutdown_safe(self) -> None:
         """Stop scheduled updates. The aiohttp session is HA's shared
         clientsession — we must NOT close it."""
-        self.async_shutdown()
+        # async_shutdown — @callback в старых версиях HA и корутина
+        # в новых (2024.12+); поддерживаем оба варианта.
+        result = self.async_shutdown()
+        if inspect.isawaitable(result):
+            await result
 
     # Backwards-compatible alias
     async_close = async_shutdown_safe

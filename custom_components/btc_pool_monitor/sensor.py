@@ -35,11 +35,13 @@ class CloverPoolSensorEntityDescription(SensorEntityDescription):
     """Describes CloverPool sensor entity."""
 
 
+# Имена сенсоров берутся из переводов (strings.json / translations/*.json)
+# по translation_key, поэтому name= здесь не задаём.
 # Базовые сенсоры майнинга
 SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     CloverPoolSensorEntityDescription(
         key="hashrate_15m",
-        name="Hashrate 15m",
+        translation_key="hashrate_15m",
         native_unit_of_measurement="TH/s",
         icon="mdi:flash",
         state_class=SensorStateClass.MEASUREMENT,
@@ -47,7 +49,7 @@ SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     ),
     CloverPoolSensorEntityDescription(
         key="hashrate_24h",
-        name="Hashrate 24h",
+        translation_key="hashrate_24h",
         native_unit_of_measurement="TH/s",
         icon="mdi:flash-outline",
         state_class=SensorStateClass.MEASUREMENT,
@@ -55,25 +57,25 @@ SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     ),
     CloverPoolSensorEntityDescription(
         key="workers_active",
-        name="Active Workers",
+        translation_key="workers_active",
         icon="mdi:server",
         state_class=SensorStateClass.MEASUREMENT,
     ),
     CloverPoolSensorEntityDescription(
         key="workers_inactive",
-        name="Inactive Workers",
+        translation_key="workers_inactive",
         icon="mdi:server-off",
         state_class=SensorStateClass.MEASUREMENT,
     ),
     CloverPoolSensorEntityDescription(
         key="workers_dead",
-        name="Dead Workers",
+        translation_key="workers_dead",
         icon="mdi:server-network-off",
         state_class=SensorStateClass.MEASUREMENT,
     ),
     CloverPoolSensorEntityDescription(
         key="earnings_today",
-        name="Earnings Today",
+        translation_key="earnings_today",
         native_unit_of_measurement=CURRENCY_BTC,
         icon="mdi:currency-btc",
         device_class=SensorDeviceClass.MONETARY,
@@ -82,7 +84,7 @@ SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     ),
     CloverPoolSensorEntityDescription(
         key="earnings_yesterday",
-        name="Earnings Yesterday",
+        translation_key="earnings_yesterday",
         native_unit_of_measurement=CURRENCY_BTC,
         icon="mdi:currency-btc",
         device_class=SensorDeviceClass.MONETARY,
@@ -91,38 +93,40 @@ SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     ),
     CloverPoolSensorEntityDescription(
         key="total_paid",
-        name="Total Paid",
+        translation_key="total_paid",
         native_unit_of_measurement=CURRENCY_BTC,
         icon="mdi:currency-btc",
         device_class=SensorDeviceClass.MONETARY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        # monetary допускает только total/None, не total_increasing
+        state_class=SensorStateClass.TOTAL,
         suggested_display_precision=8,
     ),
+    # Баланс и курс — measurement; device_class monetary несовместим
+    # с measurement в HA, поэтому не задаём его здесь.
     CloverPoolSensorEntityDescription(
         key="unpaid",
-        name="Unpaid",
+        translation_key="unpaid",
         native_unit_of_measurement=CURRENCY_BTC,
         icon="mdi:cash-minus",
-        device_class=SensorDeviceClass.MONETARY,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=8,
     ),
     CloverPoolSensorEntityDescription(
         key="btc_usd_rate",
-        name="BTC/USD Rate",
+        translation_key="btc_usd_rate",
         native_unit_of_measurement="USD",
         icon="mdi:chart-line",
-        device_class=SensorDeviceClass.MONETARY,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
     ),
 )
 
-# Финансовые сенсоры (USD, RUB)
+# Финансовые сенсоры (USD, RUB).
+# unpaid_* — баланс, может уменьшаться после выплаты, поэтому MEASUREMENT.
 FINANCIAL_SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     CloverPoolSensorEntityDescription(
         key="earnings_today_usd",
-        name="Earnings Today USD",
+        translation_key="earnings_today_usd",
         native_unit_of_measurement="USD",
         icon="mdi:currency-usd",
         device_class=SensorDeviceClass.MONETARY,
@@ -131,7 +135,7 @@ FINANCIAL_SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     ),
     CloverPoolSensorEntityDescription(
         key="earnings_today_rub",
-        name="Earnings Today RUB",
+        translation_key="earnings_today_rub",
         native_unit_of_measurement="RUB",
         icon="mdi:currency-rub",
         device_class=SensorDeviceClass.MONETARY,
@@ -140,20 +144,18 @@ FINANCIAL_SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
     ),
     CloverPoolSensorEntityDescription(
         key="unpaid_usd",
-        name="Unpaid USD",
+        translation_key="unpaid_usd",
         native_unit_of_measurement="USD",
         icon="mdi:currency-usd",
-        device_class=SensorDeviceClass.MONETARY,
-        state_class=SensorStateClass.TOTAL,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
     ),
     CloverPoolSensorEntityDescription(
         key="unpaid_rub",
-        name="Unpaid RUB",
+        translation_key="unpaid_rub",
         native_unit_of_measurement="RUB",
         icon="mdi:currency-rub",
-        device_class=SensorDeviceClass.MONETARY,
-        state_class=SensorStateClass.TOTAL,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
     ),
 )
@@ -211,6 +213,7 @@ class CloverPoolSensor(CoordinatorEntity[BtcPoolCoordinator], SensorEntity):
         super().__init__(coordinator)
         self.entity_description = description
         self._data_key = description.key
+        self._attr_translation_key = description.key
         self._attr_unique_id = f"{coordinator.puid}_{self._data_key}"
 
     @property
@@ -250,6 +253,7 @@ class CloverPoolFinancialSensor(CoordinatorEntity[BtcPoolCoordinator], SensorEnt
         self.entity_description = description
         self._data_key = description.key
         self._usd_rub_sensor = usd_rub_sensor
+        self._attr_translation_key = description.key
         self._attr_unique_id = f"{coordinator.puid}_{self._data_key}"
 
     @callback

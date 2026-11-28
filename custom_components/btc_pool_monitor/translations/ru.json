@@ -18,14 +18,6 @@
         "data": {
           "access_key": "Access Key"
         }
-      },
-      "init": {
-        "title": "Настройки BTC Pool Monitor",
-        "data": {
-          "scan_interval": "Интервал опроса (секунды, 60-3600)",
-          "usd_rub_sensor": "entity_id сенсора курса USD/RUB (например: sensor.cbr_usd_rate)",
-          "fetch_rate": "Получать курс BTC/USD (CoinGecko) и включить сенсоры USD/RUB"
-        }
       }
     },
     "error": {
