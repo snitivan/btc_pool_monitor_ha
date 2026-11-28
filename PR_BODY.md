@@ -1,53 +1,38 @@
 # BTC Pool Monitor — HACS-ready release (v1.2.0)
 
-## BTC Pool Monitor — HACS-ready release
+## Summary
+Приведение репозитория к структуре эталонного `snitivan/ha-kursometr_pro`: единый стиль оформления, CI-валидация HACS/hassfest, каркас тестов и документации. Функциональный код интеграции v1.2.0 без изменений.
 
-### Summary
-Подготовка интеграции **BTC Pool Monitor** к публикации в реестре HACS: исправлены критические баги, добавлена миграция конфигурации, безопасное хранение ключей, кэширование внешних API и полная локализация. Ветка: `btc_pool_monitor_hacs` (коммит `708f003`).
-
-### Breaking changes ⚠️
-- **DOMAIN унифицирован**: константа была `btc_ha`, тогда как `manifest.json`/путь — `btc_pool_monitor`. Теперь везде `btc_pool_monitor`. Если в HA уже были установлены старые версии, сущности вида `sensor.btc_ha_*` могут остаться «осиротевшими» — интеграция автоматически удаляет их из entity registry при setup; оставшиеся записи в ловере/автоматизациях нужно поправить вручную.
-- **access_key перенесён из `entry.data` в секреты Home Assistant** (`secrets.yaml`, ключ `btc_pool_monitor_access_key_<entry_id>`). Старые конфиги мигрируются автоматически при первом setup; после миграции значение в `entry.data` очищается.
-
-### Key features
-- 🔐 **Secrets storage**: API-ключ больше не хранится в открытом виде в `.storage/core.config_entries`. Реализована миграция config entry `version 1 → 2`, fallback на legacy `entry.data` для обратной совместимости, очистка секрета при удалении энтри и **reauth flow** при HTTP 401/403.
-- 📉 **CoinGecko rate cache**: глобальный кэш курса BTC/USD с TTL 15 минут — несколько config entries и частые обновления больше не упираются в лимиты free tier (~10–30 req/min). Курс сделан **необязательным**: переключатель `fetch_rate`; при выключении не выполняется ни одного запроса к CoinGecko и не создаются USD/RUB-сенсоры.
-- 🌍 **Локализация**: добавлены `translations/en.json` и `strings.json` (требование HA Core), обновлён `translations/ru.json` (включая строки OptionsFlow и Reauth).
-- 🗂 **Стандартная структура HACS-репозитория**: код перенесён в `custom_components/btc_pool_monitor/`, добавлены `hacs.json`, `README.md`, `LICENSE`, `.gitignore`, CI workflow и release-drafter.
-
-### Reliability & quality fixes
-- `_safe_float`: настоящие нули (earnings = 0) больше не подменяются дефолтом.
-- Coordinator: `asyncio.gather` + явное закрытие ответов + общий таймаут 15 c; отдельная обработка `asyncio.TimeoutError`; собственные `UpdateFailed` пробрасываются без оборачивания в broad-except.
-- RUB-сенсоры подписаны на `async_track_state_change_event` внешнего сенсора курса — мгновенный пересчёт вместо ожидания следующего polling-цикла; financial-сенсоры возвращают `None` (unavailable), а не `0`, при недоступном курсе.
-- SensorEntityDescription dataclass вместо dict-описаний; исправлены `state_class` (total_paid → `TOTAL_INCREASING`, unpaid → `MEASUREMENT`); добавлен `device_info` (все сенсоры — одно устройство); новый сенсор **BTC/USD Rate**.
-- Config flow: `aiohttp.ClientTimeout(total=10)` вместо голого числа, корректная обработка битого JSON, правильный порядок `except TimeoutError / ClientError`; `scan_interval` читается из `entry.options` с приоритетом над `data`.
-
-### Testing
-- `python -m py_compile` — все модули компилируются.
-- Импорт интеграции против установленного Home Assistant — успешно.
-- Функциональные тесты coordinator, config_flow и миграции секретов с мок-aiohttp-сессией — проходят.
-- Проверена миграция legacy-энтри (v1, access_key в data) → v2 со созданием секрета.
-
-### Files changed (23 files, +1513 / −519)
+## Структура (по образцу ha-kursometr_pro)
 ```
+.github/workflows/validate.yml   # hacs/action + hassfest (вместо ci/release-drafter)
+brand/, icon.png                 # брендовые иконки (пустые заглушки — заполнить)
 custom_components/btc_pool_monitor/
-  __init__.py        # setup, orphan cleanup, secrets migration, unload
-  config_flow.py     # user/options/reauth flows, timeout+JSON hardening
-  const.py           # DOMAIN fix, SATOSHI_PER_BTC, cache constants
-  coordinator.py     # gather, shared timeout, rate cache, error handling
-  sensor.py          # descriptions, device_info, state_class, RUB tracking
-  manifest.json      # version bump, domain consistency
-  hacs.json          # HACS metadata
-  strings.json       # new (HA Core requirement)
-  translations/en.json  # new
-  translations/ru.json  # updated
-.github/, LICENSE, README.md, .gitignore  # repo scaffolding
-(старые файлы в корне репозитория удалены — перенесены в custom_components/)
+  brand/icon.png, icon@2x.png    # иконки интеграции (заглушки)
+  __init__.py config_flow.py const.py coordinator.py sensor.py
+  manifest.json strings.json translations/{en,ru}.json
+docs/index.html style.css icon.png   # лендинг (заглушки — заполнить)
+screenshots/.gitkeep             # сюда 1.png, 2.png, 3.png для README
+tests/__init__.py conftest.py test_api.py test_config_flow.py test_init.py  # каркас pytest
+hacs.json  pytest.ini  requirements.txt  .gitignore  LICENSE  README.md
 ```
 
-### Post-merge checklist
-- [ ] Создать релиз с тегом `v1.2.0` (CI release-drafter подхватит changelog).
-- [ ] Зарегистрировать репозиторий в HACS: категория `integration`, name `BTC Pool Monitor`.
-- [ ] После обновления проверить: секрет создан, старых `btc_ha.*` сущностей нет, лог чистый.
-- [ ] Опционально: добавить `.github/CODEOWNERS` для ревью.
+## Изменения
+- **Удалено лишнее**: `.github/release-drafter.yml`, `.github/scripts/update_hacs_manifest.py`, `workflows/ci.yml`, `workflows/release-drafter.yml`, `PR_BODY.md`, закоммиченные артефакты публикации (`gh_payload.json`, `pr_publish_final.json`).
+- **Добавлено**: `validate.yml` (hacs + hassfest как в kursometr), `pytest.ini` (`asyncio_mode=auto`), `requirements.txt` (`pytest-homeassistant-custom-component`), папки `brand/ docs/ screenshots/ tests/` и `custom_components/btc_pool_monitor/brand/` с пустыми файлами-заглушками (заполнит владелец).
+- **hacs.json**: добавлен `homeassistant: 2024.6.0`.
+- **manifest.json**: `codeowners @snitivan`, `integration_type: service`, `issue_tracker` — как в kursometr.
+- **README.md**: шапка по образцу kursometr — скриншот сверху, кнопка-бейдж «Добавить в Home Assistant» (my.home-assistant.io redirect), дисклеймер про ИИ.
+- **.gitignore**: приведён к виду kursometr (`__pycache__/ *.pyc .pytest_cache/ .venv/`).
 
+## Пустые файлы для заполнения владельцем
+`icon.png`, `brand/icon*.png`, `custom_components/btc_pool_monitor/brand/icon*.png`, `docs/*`, `screenshots/*.png`, тела тестов `tests/test_*.py`, `tests/conftest.py`.
+
+## Testing
+- py_compile всех модулей интеграции и tests/ — PASS
+- JSON валидны: hacs.json, manifest.json, strings/en/ru; ключи strings==en, ru согласован
+- git bundle verify — complete history; diff origin/main..pr/hacs-ready: 23 файла (+100/−517)
+
+## Post-merge
+1. Заполнить иконки/скриншоты/docs и тесты.
+2. Тег v1.2.0 → регистрация репозитория в HACS Marketplace («Добавить по ссылке»).
