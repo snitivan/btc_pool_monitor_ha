@@ -1,0 +1,25 @@
+# Публикация на https://github.com/snitivan/btc_pool_monitor_ha
+# Способ A (рекомендуется): создать ветку pr/hacs-ready от main -> Code -> Add file -> Upload files
+#   -> распаковать hacs_publish.zip и перетащить ВСЁ содержимое (кроме PR_BODY.md) — структура папок сохранится
+# Способ B: по одному файлу через Add file -> Commit new file, пути ниже:
+
+ 1. .github/release-drafter.yml
+ 2. .github/scripts/update_hacs_manifest.py
+ 3. .github/workflows/ci.yml
+ 4. .github/workflows/release-drafter.yml
+ 5. .gitignore
+ 6. LICENSE
+ 7. README.md
+ 8. custom_components/btc_pool_monitor/__init__.py
+ 9. custom_components/btc_pool_monitor/config_flow.py
+10. custom_components/btc_pool_monitor/const.py
+11. custom_components/btc_pool_monitor/coordinator.py
+12. custom_components/btc_pool_monitor/manifest.json
+13. custom_components/btc_pool_monitor/sensor.py
+14. custom_components/btc_pool_monitor/strings.json
+15. custom_components/btc_pool_monitor/translations/en.json
+16. custom_components/btc_pool_monitor/translations/ru.json
+17. hacs.json
+
+PR title: BTC Pool Monitor — HACS-ready release (v1.2.0)
+PR body: PR_BODY.md (он же в github_upload/pr_body.md и поле "body" pr_payload.json)

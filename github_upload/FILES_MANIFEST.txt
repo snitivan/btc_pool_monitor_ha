@@ -1,0 +1,17 @@
+ 1. .github/release-drafter.yml
+ 2. .github/scripts/update_hacs_manifest.py
+ 3. .github/workflows/ci.yml
+ 4. .github/workflows/release-drafter.yml
+ 5. .gitignore
+ 6. LICENSE
+ 7. README.md
+ 8. custom_components/btc_pool_monitor/__init__.py
+ 9. custom_components/btc_pool_monitor/config_flow.py
+10. custom_components/btc_pool_monitor/const.py
+11. custom_components/btc_pool_monitor/coordinator.py
+12. custom_components/btc_pool_monitor/manifest.json
+13. custom_components/btc_pool_monitor/sensor.py
+14. custom_components/btc_pool_monitor/strings.json
+15. custom_components/btc_pool_monitor/translations/en.json
+16. custom_components/btc_pool_monitor/translations/ru.json
+17. hacs.json
