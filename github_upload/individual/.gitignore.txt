@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.idea/
+.vscode/
+config/
+secrets.yaml
+home-assistant.log
+home-assistant_v2.db*
+btc_pool_monitor_hacs.bundle
+*.patch
+*.bundle
+*.zip

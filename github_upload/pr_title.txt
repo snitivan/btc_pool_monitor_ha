@@ -1,0 +1,1 @@
+BTC Pool Monitor — HACS-ready release (v1.2.0)

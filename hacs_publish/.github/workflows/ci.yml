@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 5 * * *"
+
+jobs:
+  hacs:
+    name: HACS validation
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@v4"
+      - name: HACS Action
+        uses: "hacs/action@main"
+        with:
+          category: "integration"
+
+  validate:
+    name: Validate & compile
+    runs-on: "ubuntu-latest"
+    steps:
+      - uses: "actions/checkout@v4"
+      - uses: "actions/setup-python@v5"
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install homeassistant voluptuous aiohttp
+      - name: Compile
+        run: python -m compileall custom_components/btc_pool_monitor
+      - name: JSON sanity
+        run: |
+          python -c "import json; [json.load(open(f)) for f in ['custom_components/btc_pool_monitor/manifest.json','custom_components/btc_pool_monitor/hacs.json','custom_components/btc_pool_monitor/strings.json','custom_components/btc_pool_monitor/translations/en.json','custom_components/btc_pool_monitor/translations/ru.json']]"

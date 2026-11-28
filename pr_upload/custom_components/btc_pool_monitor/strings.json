@@ -1,0 +1,87 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up BTC Pool Monitor",
+        "description": "Add a location to monitor. Data is fetched from pool.api.cloverpool.com",
+        "data": {
+          "location_name": "Location name (e.g. Factory)",
+          "puid": "PUID (pool account ID, e.g. 718864)",
+          "access_key": "Access Key (from your CloverPool account)",
+          "scan_interval": "Polling interval (seconds, 60-3600)",
+          "fetch_rate": "Fetch BTC/USD rate (CoinGecko) and enable USD/RUB sensors"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate BTC Pool Monitor",
+        "description": "The stored access key was rejected by the API. Please enter a new one.",
+        "data": {
+          "access_key": "Access Key"
+        }
+      },
+      "init": {
+        "title": "BTC Pool Monitor settings",
+        "data": {
+          "scan_interval": "Polling interval (seconds, 60-3600)",
+          "usd_rub_sensor": "USD/RUB rate sensor entity_id (e.g. sensor.cbr_usd_rate)",
+          "fetch_rate": "Fetch BTC/USD rate (CoinGecko) and enable USD/RUB sensors"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the API. Check your network.",
+      "invalid_auth": "Invalid Access Key or PUID.",
+      "unknown": "Unexpected error. Check the logs."
+    },
+    "abort": {
+      "already_configured": "This location is already configured.",
+      "reauth_successful": "Re-authentication was successful."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "hashrate_15m": {
+        "name": "Hashrate 15m"
+      },
+      "hashrate_24h": {
+        "name": "Hashrate 24h"
+      },
+      "workers_active": {
+        "name": "Active Workers"
+      },
+      "workers_inactive": {
+        "name": "Inactive Workers"
+      },
+      "workers_dead": {
+        "name": "Dead Workers"
+      },
+      "earnings_today": {
+        "name": "Earnings Today"
+      },
+      "earnings_yesterday": {
+        "name": "Earnings Yesterday"
+      },
+      "total_paid": {
+        "name": "Total Paid"
+      },
+      "unpaid": {
+        "name": "Unpaid"
+      },
+      "btc_usd_rate": {
+        "name": "BTC/USD Rate"
+      },
+      "earnings_today_usd": {
+        "name": "Earnings Today USD"
+      },
+      "earnings_today_rub": {
+        "name": "Earnings Today RUB"
+      },
+      "unpaid_usd": {
+        "name": "Unpaid USD"
+      },
+      "unpaid_rub": {
+        "name": "Unpaid RUB"
+      }
+    }
+  }
+}
