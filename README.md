@@ -1,8 +1,11 @@
-# BTC Pool Monitor for Home Assistant
+![Скриншот интеграции](screenshots/1.png)
+# BTC Pool Monitor
 
-Мониторинг майнинг-пула CloverPool в Home Assistant: хешрейт, воркеры, заработки в BTC и пересчёт в USD/RUB.
+Мониторинг майнинг-пула CloverPool в Home Assistant: хешрейт, воркеры, заработки в BTC и пересчёт в USD/RUB. Данные берутся из API пула, курс BTC/USD — из CoinGecko.
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Добавить в Home Assistant](https://img.shields.io/badge/%D0%94%D0%BE%D0%B1%D0%B0%D0%B2%D0%B8%D1%82%D1%8C_%D0%B2-Home_Assistant-41BDF5?style=for-the-badge&logo=homeassistant&logoColor=white)](https://my.home-assistant.io/redirect/hacs_repository/?owner=snitivan&repository=btc_pool_monitor_ha&category=integration)
+
+**Важно:** часть кода интеграции создана с участием ИИ. Возможны баги.
 
 ## Возможности
 - 📊 Хешрейт (15м / 24ч), активные/неактивные/мёртвые воркеры
