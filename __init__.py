@@ -31,18 +31,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     Вызывается HA при загрузке интеграции или при добавлении через UI.
     """
     # 1. Создаём Coordinator — он будет опрашивать API
+    scan_interval = entry.options.get(
+        CONF_SCAN_INTERVAL, entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+    )
     coordinator = BtcPoolCoordinator(
         hass,
         access_key=entry.data[CONF_ACCESS_KEY],
         puid=entry.data[CONF_PUID],
         location=entry.data[CONF_LOCATION_NAME],
-        scan_interval=entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+        scan_interval=scan_interval,
     )
 
     # 2. Делаем первый запрос сразу, чтобы сенсоры появились с данными
     await coordinator.async_config_entry_first_refresh()
 
     # 3. Сохраняем coordinator в hass.data — sensor.py его подхватит
+    # (до forward_setups, иначе platform не найдёт его)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
     # 4. Forward setup — говорим HA загрузить sensor.py для этого entry

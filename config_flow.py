@@ -63,31 +63,46 @@ async def validate_api_credentials(
     }
 
     try:
-        async with session.get(WORKER_STATS_URL, params=params, timeout=10) as resp:
-            if resp.status == 401 or resp.status == 403:
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with session.get(
+            WORKER_STATS_URL, params=params, timeout=timeout
+        ) as resp:
+            if resp.status in (401, 403):
                 raise InvalidAuth
             if resp.status != 200:
                 raise CannotConnect
-            
-            result = await resp.json()
-            
+
+            try:
+                result = await resp.json()
+            except (ValueError, aiohttp.ClientError) as err:
+                raise CannotConnect from err
+
             # Проверяем, что API вернул валидный ответ (а не ошибку внутри JSON)
             if "data" not in result:
                 raise InvalidAuth
-                
-    except aiohttp.ClientError as err:
-        raise CannotConnect from err
+
     except TimeoutError as err:
+        raise CannotConnect from err
+    except aiohttp.ClientError as err:
         raise CannotConnect from err
 
     # Возвращаем title — это имя, которое будет отображаться в списке интеграций
     return {"title": f"BTC Pool: {data[CONF_LOCATION_NAME]}"}
 
 
-class BtcPoolMonitorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class BtcPoolMonitorConfigFlow(
+    config_entries.ConfigFlow, domain=DOMAIN
+):
     """Handle a config flow for BTC Pool Monitor."""
 
     VERSION = 1
+
+    @staticmethod
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> BtcPoolOptionsFlow:
+        """Options flow — настройка интервала опроса и сенсора курса USD/RUB."""
+        return BtcPoolOptionsFlow(config_entry)
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -126,6 +141,44 @@ class BtcPoolMonitorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=STEP_USER_DATA_SCHEMA,
             errors=errors,
+        )
+
+
+class BtcPoolOptionsFlow(config_entries.OptionsFlow):
+    """Handle options for an existing BTC Pool Monitor entry."""
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        """Save entry so we can pre-fill the form with current values."""
+        self._config_entry = config_entry
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Manage the options."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_SCAN_INTERVAL,
+                        default=self._config_entry.options.get(
+                            CONF_SCAN_INTERVAL,
+                            self._config_entry.data.get(
+                                CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
+                            ),
+                        ),
+                    ): vol.All(vol.Coerce(int), vol.Range(min=60, max=3600)),
+                    vol.Optional(
+                        CONF_USD_RUB_SENSOR,
+                        default=self._config_entry.options.get(
+                            CONF_USD_RUB_SENSOR, DEFAULT_USD_RUB_SENSOR
+                        ),
+                    ): str,
+                }
+            ),
         )
 
 
