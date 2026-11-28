@@ -1,0 +1,31 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Настройка BTC Pool Monitor",
+        "description": "Добавьте локацию для мониторинга. Данные берём с pool.api.cloverpool.com",
+        "data": {
+          "location_name": "Название локации (например: Завод)",
+          "puid": "PUID (ID пула, например: 718864)",
+          "access_key": "Access Key (из личного кабинета CloverPool)",
+          "scan_interval": "Интервал опроса (секунды, 60-3600)"
+        }
+      },
+      "init": {
+        "title": "Настройки BTC Pool Monitor",
+        "data": {
+          "scan_interval": "Интервал опроса (секунды, 60-3600)",
+          "usd_rub_sensor": "entity_id сенсора курса USD/RUB (например: sensor.cbr_usd_rate)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Не удалось подключиться к API. Проверьте сеть.",
+      "invalid_auth": "Неверный Access Key или PUID.",
+      "unknown": "Неизвестная ошибка. Проверьте логи."
+    },
+    "abort": {
+      "already_configured": "Эта локация уже добавлена."
+    }
+  }
+}
