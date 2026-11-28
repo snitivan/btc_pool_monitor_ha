@@ -71,16 +71,28 @@
         "name": "Курс BTC/USD"
       },
       "earnings_today_usd": {
-        "name": "Добыча сегодня, USD"
+        "name": "Добыча сегодня (USD)"
       },
       "earnings_today_rub": {
-        "name": "Добыча сегодня, RUB"
+        "name": "Добыча сегодня (RUB)"
       },
       "unpaid_usd": {
-        "name": "Невыплаченное, USD"
+        "name": "Невыплаченное (USD)"
       },
       "unpaid_rub": {
-        "name": "Невыплаченное, RUB"
+        "name": "Невыплаченное (RUB)"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Настройки BTC Pool Monitor",
+        "data": {
+          "scan_interval": "Интервал опроса (сек, 60-3600)",
+          "usd_rub_sensor": "entity_id сенсора курса USD/RUB",
+          "fetch_rate": "Получать курс BTC/USD (CoinGecko) и включить USD/RUB-сенсоры"
+        }
       }
     }
   }

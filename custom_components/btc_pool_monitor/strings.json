@@ -71,16 +71,28 @@
         "name": "BTC/USD Rate"
       },
       "earnings_today_usd": {
-        "name": "Earnings Today USD"
+        "name": "Earnings Today (USD)"
       },
       "earnings_today_rub": {
-        "name": "Earnings Today RUB"
+        "name": "Earnings Today (RUB)"
       },
       "unpaid_usd": {
-        "name": "Unpaid USD"
+        "name": "Unpaid (USD)"
       },
       "unpaid_rub": {
-        "name": "Unpaid RUB"
+        "name": "Unpaid (RUB)"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "BTC Pool Monitor options",
+        "data": {
+          "scan_interval": "Polling interval (seconds, 60-3600)",
+          "usd_rub_sensor": "Sensor entity_id providing USD/RUB rate",
+          "fetch_rate": "Fetch BTC/USD rate (CoinGecko) and enable USD/RUB sensors"
+        }
       }
     }
   }
