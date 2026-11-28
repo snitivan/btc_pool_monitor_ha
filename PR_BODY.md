@@ -1,3 +1,5 @@
+# BTC Pool Monitor — HACS-ready release (v1.2.0)
+
 ## BTC Pool Monitor — HACS-ready release
 
 ### Summary
@@ -48,3 +50,4 @@ custom_components/btc_pool_monitor/
 - [ ] Зарегистрировать репозиторий в HACS: категория `integration`, name `BTC Pool Monitor`.
 - [ ] После обновления проверить: секрет создан, старых `btc_ha.*` сущностей нет, лог чистый.
 - [ ] Опционально: добавить `.github/CODEOWNERS` для ревью.
+
