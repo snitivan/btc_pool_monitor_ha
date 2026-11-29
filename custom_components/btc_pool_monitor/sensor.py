@@ -55,21 +55,26 @@ SENSOR_DESCRIPTIONS: tuple[CloverPoolSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
     ),
+    # Единица "pcs" должна совпадать с исторической статистикой legacy-версии
+    # интеграции, иначе HA выдаёт ошибку смены единицы измерения.
     CloverPoolSensorEntityDescription(
         key="workers_active",
         translation_key="workers_active",
+        native_unit_of_measurement="pcs",
         icon="mdi:server",
         state_class=SensorStateClass.MEASUREMENT,
     ),
     CloverPoolSensorEntityDescription(
         key="workers_inactive",
         translation_key="workers_inactive",
+        native_unit_of_measurement="pcs",
         icon="mdi:server-off",
         state_class=SensorStateClass.MEASUREMENT,
     ),
     CloverPoolSensorEntityDescription(
         key="workers_dead",
         translation_key="workers_dead",
+        native_unit_of_measurement="pcs",
         icon="mdi:server-network-off",
         state_class=SensorStateClass.MEASUREMENT,
     ),
