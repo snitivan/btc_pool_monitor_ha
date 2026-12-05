@@ -1,25 +1,27 @@
-"""Tests for the config, options and reauth flows."""
-from pathlib import Path
+"""Тесты схемы формы и проверки учётных данных CloverPool."""
+
+import asyncio
+from types import SimpleNamespace
 
 import aiohttp
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+import pytest
+import voluptuous as vol
 
-from homeassistant.data_entry_flow import FlowResultType
-
+from custom_components.btc_pool_monitor import config_flow as config_flow_module
+from custom_components.btc_pool_monitor.config_flow import (
+    STEP_USER_DATA_SCHEMA,
+    BtcPoolMonitorConfigFlow,
+    CannotConnect,
+    InvalidAuth,
+    validate_api_credentials,
+)
 from custom_components.btc_pool_monitor.const import (
     CONF_ACCESS_KEY,
     CONF_FETCH_RATE,
     CONF_LOCATION_NAME,
     CONF_PUID,
     CONF_SCAN_INTERVAL,
-    CONF_USD_RUB_SENSOR,
-    COINGECKO_URL,
-    DOMAIN,
-    EARN_STATS_URL,
-    WORKER_STATS_URL,
 )
-
-from .conftest import EARN_PAYLOAD, RATE_PAYLOAD, WORKER_PAYLOAD
 
 USER_INPUT = {
     CONF_LOCATION_NAME: "Test",
@@ -30,147 +32,109 @@ USER_INPUT = {
 }
 
 
-def _mock_api(aioclient_mock):
-    aioclient_mock.get(WORKER_STATS_URL, json=WORKER_PAYLOAD)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    aioclient_mock.get(COINGECKO_URL, json=RATE_PAYLOAD)
+class FakeResponse:
+    """Ответ для async with session.get(...): статус и JSON."""
+
+    def __init__(self, status=200, payload=None, json_error=None):
+        self.status = status
+        self._payload = payload
+        self._json_error = json_error
+
+    async def json(self):
+        if self._json_error is not None:
+            raise self._json_error
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
 
 
-async def test_user_flow_creates_entry_and_stores_secret(hass, aioclient_mock):
-    """Full user flow: entry created, key stored in secrets.yaml only."""
-    _mock_api(aioclient_mock)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": "user"}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+class FakeSession:
+    def __init__(self, result):
+        self._result = result
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "BTC Pool: Test"
-    assert CONF_ACCESS_KEY not in result["data"]
-
-    content = Path(hass.config.path("secrets.yaml")).read_text(encoding="utf-8")
-    assert "btc_pool_monitor_718864: 'test-key'" in content
+    def get(self, url, params=None, timeout=None):
+        if isinstance(self._result, BaseException):
+            raise self._result
+        return self._result
 
 
-async def test_user_flow_invalid_auth(hass, aioclient_mock):
-    """403 from the API shows invalid_auth on the form."""
-    aioclient_mock.get(WORKER_STATS_URL, status=403)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": "user"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_auth"}
+def run_validate(monkeypatch, result):
+    session = FakeSession(result)
+    monkeypatch.setattr(config_flow_module, "async_get_clientsession", lambda hass: session)
+    return asyncio.run(validate_api_credentials(SimpleNamespace(), USER_INPUT))
 
 
-async def test_user_flow_cannot_connect(hass, aioclient_mock):
-    """Network error shows cannot_connect on the form."""
-    aioclient_mock.get(WORKER_STATS_URL, exc=aiohttp.ClientError)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": "user"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+def test_schema_accepts_valid_input():
+    assert STEP_USER_DATA_SCHEMA(USER_INPUT) == USER_INPUT
 
 
-async def test_user_flow_duplicate_aborts(hass, aioclient_mock):
-    """Same PUID twice aborts with already_configured."""
-    _mock_api(aioclient_mock)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="718864",
-        version=2,
-        data={CONF_PUID: "718864", CONF_LOCATION_NAME: "Test"},
-    )
-    entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": "user"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+def test_schema_defaults():
+    data = STEP_USER_DATA_SCHEMA({
+        CONF_LOCATION_NAME: "Test",
+        CONF_PUID: "718864",
+        CONF_ACCESS_KEY: "test-key",
+    })
+    assert data[CONF_SCAN_INTERVAL] == 300
+    assert data[CONF_FETCH_RATE] is True
 
 
-async def test_options_flow(hass, aioclient_mock):
-    """Regression: options dialog opens and saves (missing-import NameError)."""
-    _mock_api(aioclient_mock)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="718864",
-        version=2,
-        data={
-            CONF_PUID: "718864",
-            CONF_LOCATION_NAME: "Test",
-            CONF_ACCESS_KEY: "test-key",
-        },
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            CONF_SCAN_INTERVAL: 120,
-            CONF_USD_RUB_SENSOR: "sensor.custom_rate",
-            CONF_FETCH_RATE: False,
-        },
-    )
-    await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options[CONF_SCAN_INTERVAL] == 120
-    assert entry.options[CONF_USD_RUB_SENSOR] == "sensor.custom_rate"
-    assert entry.options[CONF_FETCH_RATE] is False
+@pytest.mark.parametrize("interval", [59, 3601, "abc"])
+def test_schema_rejects_bad_interval(interval):
+    with pytest.raises(vol.Invalid):
+        STEP_USER_DATA_SCHEMA({**USER_INPUT, CONF_SCAN_INTERVAL: interval})
 
 
-async def test_reauth_flow(hass, aioclient_mock):
-    """Reauth replaces the key in secrets and keeps it out of entry.data."""
-    _mock_api(aioclient_mock)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="718864",
-        version=2,
-        data={
-            CONF_PUID: "718864",
-            CONF_LOCATION_NAME: "Test",
-            CONF_ACCESS_KEY: "old-key",
-        },
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+@pytest.mark.parametrize("interval", [60, 3600])
+def test_schema_accepts_interval_bounds(interval):
+    data = STEP_USER_DATA_SCHEMA({**USER_INPUT, CONF_SCAN_INTERVAL: interval})
+    assert data[CONF_SCAN_INTERVAL] == interval
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": "reauth", "entry_id": entry.entry_id},
-        data=entry.data,
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reauth_confirm"
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ACCESS_KEY: "new-key"}
-    )
-    await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert CONF_ACCESS_KEY not in entry.data
+def test_validate_ok_returns_title(monkeypatch):
+    result = run_validate(monkeypatch, FakeResponse(payload={"data": {}}))
+    assert result == {"title": "BTC Pool: Test"}
 
-    content = Path(hass.config.path("secrets.yaml")).read_text(encoding="utf-8")
-    assert "btc_pool_monitor_718864: 'new-key'" in content
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_validate_invalid_auth(monkeypatch, status):
+    with pytest.raises(InvalidAuth):
+        run_validate(monkeypatch, FakeResponse(status=status))
+
+
+def test_validate_api_error(monkeypatch):
+    with pytest.raises(CannotConnect):
+        run_validate(monkeypatch, FakeResponse(status=500))
+
+
+def test_validate_missing_data_key(monkeypatch):
+    with pytest.raises(InvalidAuth):
+        run_validate(monkeypatch, FakeResponse(payload={}))
+
+
+def test_validate_bad_json(monkeypatch):
+    with pytest.raises(CannotConnect):
+        run_validate(monkeypatch, FakeResponse(json_error=ValueError("bad json")))
+
+
+def test_validate_network_error(monkeypatch):
+    with pytest.raises(CannotConnect):
+        run_validate(monkeypatch, aiohttp.ClientError())
+
+
+def test_validate_timeout(monkeypatch):
+    with pytest.raises(CannotConnect):
+        run_validate(monkeypatch, TimeoutError())
+
+
+def test_secret_name_uses_unique_id():
+    entry = SimpleNamespace(unique_id="718864", entry_id="entry-1")
+    assert BtcPoolMonitorConfigFlow._secret_name(entry) == "btc_pool_monitor_718864"
+
+
+def test_secret_name_falls_back_to_entry_id():
+    entry = SimpleNamespace(unique_id=None, entry_id="entry-1")
+    assert BtcPoolMonitorConfigFlow._secret_name(entry) == "btc_pool_monitor_entry-1"

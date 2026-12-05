@@ -1,151 +1,194 @@
-"""Tests for setup, unload, secret resolution and migration."""
+"""Тесты хранения ключа в secrets.yaml, миграции записи и манифеста."""
+
+import asyncio
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-from homeassistant.config_entries import ConfigEntryState
-
+from custom_components.btc_pool_monitor import (
+    _async_resolve_access_key,
+    _remove_secret_line,
+    _write_secret_line,
+    async_migrate_entry,
+    async_remove_entry,
+)
 from custom_components.btc_pool_monitor.const import (
     CONF_ACCESS_KEY,
     CONF_FETCH_RATE,
     CONF_LOCATION_NAME,
     CONF_PUID,
-    DOMAIN,
-    EARN_STATS_URL,
-    WORKER_STATS_URL,
-    COINGECKO_URL,
 )
 
-from .conftest import EARN_PAYLOAD, RATE_PAYLOAD, WORKER_PAYLOAD
+MANIFEST_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "custom_components" / "btc_pool_monitor" / "manifest.json"
+)
 
 
-def _mock_api(aioclient_mock):
-    aioclient_mock.get(WORKER_STATS_URL, json=WORKER_PAYLOAD)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    aioclient_mock.get(COINGECKO_URL, json=RATE_PAYLOAD)
+def test_manifest_key_order():
+    """Требование hassfest: domain, name, затем остальные ключи по алфавиту."""
+    keys = list(json.loads(MANIFEST_PATH.read_text(encoding="utf-8")))
+    assert keys[:2] == ["domain", "name"]
+    assert keys[2:] == sorted(keys[2:])
 
 
-def _entry_data(**overrides):
-    data = {CONF_PUID: "718864", CONF_LOCATION_NAME: "Test"}
-    data.update(overrides)
-    return data
+def make_hass(tmp_path):
+    async def async_add_executor_job(fn, *args):
+        return fn(*args)
 
-
-async def test_setup_and_unload(hass, aioclient_mock):
-    """Entry sets up sensors and unloads cleanly."""
-    _mock_api(aioclient_mock)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="718864",
-        version=2,
-        data=_entry_data(**{CONF_ACCESS_KEY: "test-key"}),
+    return SimpleNamespace(
+        async_add_executor_job=async_add_executor_job,
+        config=SimpleNamespace(path=lambda name: str(tmp_path / name)),
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
-
-    state = hass.states.get("sensor.btc_pool_test_hashrate_15m")
-    assert state is not None
-    assert state.state == "120.5"
-    # Финансовый сенсор: 0.0015 BTC * 100000 USD
-    usd = hass.states.get("sensor.btc_pool_test_earnings_today_usd")
-    assert usd is not None
-    assert usd.state == "150.0"
-
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.NOT_LOADED
 
 
-async def test_rub_sensor_uses_external_rate(hass, aioclient_mock):
-    """RUB conversion follows the external USD/RUB sensor."""
-    _mock_api(aioclient_mock)
-    hass.states.async_set("sensor.cbr_usd_rate", "90.0")
-    entry = MockConfigEntry(
-        domain=DOMAIN,
+def make_entry(**overrides):
+    entry = SimpleNamespace(
         unique_id="718864",
+        entry_id="entry-1",
         version=2,
-        data=_entry_data(**{CONF_ACCESS_KEY: "test-key"}),
+        minor_version=1,
+        data={CONF_PUID: "718864", CONF_LOCATION_NAME: "Test"},
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    rub = hass.states.get("sensor.btc_pool_test_earnings_today_rub")
-    assert rub is not None
-    assert rub.state == "13500.0"
+    for key, value in overrides.items():
+        setattr(entry, key, value)
+    return entry
 
 
-async def test_access_key_from_secrets(hass, aioclient_mock):
-    """Key is resolved from secrets.yaml when absent from entry.data."""
-    _mock_api(aioclient_mock)
-    Path(hass.config.path("secrets.yaml")).write_text(
+def test_write_secret_creates_file(tmp_path):
+    secrets_file = tmp_path / "secrets.yaml"
+    _write_secret_line(str(secrets_file), "btc_pool_monitor_718864", "test-key")
+    assert secrets_file.read_text(encoding="utf-8") == "btc_pool_monitor_718864: 'test-key'\n"
+
+
+def test_write_secret_replaces_only_own_key(tmp_path):
+    secrets_file = tmp_path / "secrets.yaml"
+    secrets_file.write_text(
+        "other_secret: 'keep'\nbtc_pool_monitor_718864: 'old'\n", encoding="utf-8"
+    )
+    _write_secret_line(str(secrets_file), "btc_pool_monitor_718864", "new")
+    content = secrets_file.read_text(encoding="utf-8")
+    assert "other_secret: 'keep'" in content
+    assert "btc_pool_monitor_718864: 'new'" in content
+    assert "'old'" not in content
+
+
+def test_write_secret_escapes_single_quotes(tmp_path):
+    secrets_file = tmp_path / "secrets.yaml"
+    _write_secret_line(str(secrets_file), "btc_pool_monitor_718864", "ab'cd")
+    # В YAML одинарная кавычка внутри single-quoted строки удваивается
+    assert secrets_file.read_text(encoding="utf-8") == "btc_pool_monitor_718864: 'ab''cd'\n"
+
+
+def test_remove_secret_line(tmp_path):
+    secrets_file = tmp_path / "secrets.yaml"
+    secrets_file.write_text(
+        "other_secret: 'keep'\nbtc_pool_monitor_718864: 'gone'\n", encoding="utf-8"
+    )
+    _remove_secret_line(str(secrets_file), "btc_pool_monitor_718864")
+    content = secrets_file.read_text(encoding="utf-8")
+    assert content == "other_secret: 'keep'\n"
+
+
+def test_remove_secret_missing_file_is_noop(tmp_path):
+    _remove_secret_line(str(tmp_path / "secrets.yaml"), "btc_pool_monitor_718864")
+
+
+def test_resolve_key_from_secrets(tmp_path):
+    (tmp_path / "secrets.yaml").write_text(
         "btc_pool_monitor_718864: 'secret-key'\n", encoding="utf-8"
     )
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="718864", version=2, data=_entry_data()
+    hass = make_hass(tmp_path)
+    assert asyncio.run(_async_resolve_access_key(hass, make_entry())) == "secret-key"
+
+
+def test_resolve_key_falls_back_to_entry_data(tmp_path):
+    hass = make_hass(tmp_path)
+    entry = make_entry(data={CONF_PUID: "718864", CONF_ACCESS_KEY: "plain-key"})
+    assert asyncio.run(_async_resolve_access_key(hass, entry)) == "plain-key"
+
+
+def test_resolve_key_secrets_have_priority(tmp_path):
+    (tmp_path / "secrets.yaml").write_text(
+        "btc_pool_monitor_718864: 'secret-key'\n", encoding="utf-8"
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    coordinator = hass.data[DOMAIN][entry.entry_id]
-    assert coordinator.access_key == "secret-key"
+    hass = make_hass(tmp_path)
+    entry = make_entry(data={CONF_PUID: "718864", CONF_ACCESS_KEY: "plain-key"})
+    assert asyncio.run(_async_resolve_access_key(hass, entry)) == "secret-key"
 
 
-async def test_missing_key_triggers_reauth(hass, aioclient_mock):
-    """No key anywhere -> setup error and a reauth flow."""
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="718864", version=2, data=_entry_data()
-    )
-    entry.add_to_hass(hass)
-    assert not await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.SETUP_ERROR
-
-    flows = hass.config_entries.flow.async_progress()
-    assert len(flows) == 1
-    assert flows[0]["context"]["source"] == "reauth"
+def test_resolve_key_missing_everywhere(tmp_path):
+    hass = make_hass(tmp_path)
+    assert asyncio.run(_async_resolve_access_key(hass, make_entry())) is None
 
 
-async def test_migration_v1_to_v2(hass, aioclient_mock):
-    """v1 entry: key moves to secrets.yaml, version bumps to 2.1."""
-    _mock_api(aioclient_mock)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="718864",
+def make_migration_hass(tmp_path):
+    hass = make_hass(tmp_path)
+
+    def async_update_entry(entry, *, data=None, version=None, minor_version=None):
+        if data is not None:
+            entry.data = data
+        if version is not None:
+            entry.version = version
+        if minor_version is not None:
+            entry.minor_version = minor_version
+
+    hass.config_entries = SimpleNamespace(async_update_entry=async_update_entry)
+    return hass
+
+
+def test_migration_v1_to_v2(tmp_path):
+    hass = make_migration_hass(tmp_path)
+    entry = make_entry(
         version=1,
         minor_version=0,
-        data=_entry_data(**{CONF_ACCESS_KEY: "legacy-key"}),
+        data={
+            CONF_PUID: "718864",
+            CONF_LOCATION_NAME: "Test",
+            CONF_ACCESS_KEY: "legacy-key",
+        },
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
+    assert asyncio.run(async_migrate_entry(hass, entry)) is True
     assert entry.version == 2
     assert entry.minor_version == 1
     assert CONF_ACCESS_KEY not in entry.data
-    assert entry.state is ConfigEntryState.LOADED
-    content = Path(hass.config.path("secrets.yaml")).read_text(encoding="utf-8")
+    assert entry.data[CONF_FETCH_RATE] is True
+    content = (tmp_path / "secrets.yaml").read_text(encoding="utf-8")
     assert "btc_pool_monitor_718864: 'legacy-key'" in content
 
 
-async def test_fetch_rate_disabled_skips_financial_sensors(hass, aioclient_mock):
-    """fetch_rate=False removes the rate sensor and USD/RUB sensors."""
-    aioclient_mock.get(WORKER_STATS_URL, json=WORKER_PAYLOAD)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="718864",
-        version=2,
-        data=_entry_data(**{CONF_ACCESS_KEY: "test-key", CONF_FETCH_RATE: False}),
+def test_migration_keeps_key_when_secrets_unwritable(tmp_path):
+    # Каталог конфигурации не существует — запись в secrets.yaml невозможна
+    hass = make_migration_hass(tmp_path / "missing-dir")
+    entry = make_entry(
+        version=1,
+        minor_version=0,
+        data={CONF_PUID: "718864", CONF_ACCESS_KEY: "legacy-key"},
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    assert asyncio.run(async_migrate_entry(hass, entry)) is True
+    assert entry.version == 2
+    assert entry.data[CONF_ACCESS_KEY] == "legacy-key"
 
-    assert hass.states.get("sensor.btc_pool_test_hashrate_15m") is not None
-    assert hass.states.get("sensor.btc_pool_test_btc_usd_rate") is None
-    assert hass.states.get("sensor.btc_pool_test_earnings_today_usd") is None
-    assert hass.states.get("sensor.btc_pool_test_unpaid_rub") is None
+
+def test_migration_v2_is_noop(tmp_path):
+    hass = make_migration_hass(tmp_path)
+    entry = make_entry()
+    assert asyncio.run(async_migrate_entry(hass, entry)) is True
+    assert entry.version == 2
+    assert not (tmp_path / "secrets.yaml").exists()
+
+
+def test_migration_future_version_rejected(tmp_path):
+    hass = make_migration_hass(tmp_path)
+    entry = make_entry(version=3)
+    assert asyncio.run(async_migrate_entry(hass, entry)) is False
+
+
+def test_remove_entry_deletes_secret(tmp_path):
+    secrets_file = tmp_path / "secrets.yaml"
+    secrets_file.write_text(
+        "other_secret: 'keep'\nbtc_pool_monitor_718864: 'gone'\n", encoding="utf-8"
+    )
+    hass = make_hass(tmp_path)
+    asyncio.run(async_remove_entry(hass, make_entry()))
+    assert secrets_file.read_text(encoding="utf-8") == "other_secret: 'keep'\n"

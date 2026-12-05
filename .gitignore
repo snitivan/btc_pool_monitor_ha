@@ -1,5 +1,23 @@
-*.bundle
+# Python
 __pycache__/
 *.pyc
-.pytest_cache/
+*.pyo
 .venv/
+venv/
+
+# Тесты и покрытие
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE и инструменты
+.vscode/
+.idea/
+.qwen/
+
+# ОС
+Thumbs.db
+Desktop.ini
+
+# Артефакты переноса репозитория
+*.bundle

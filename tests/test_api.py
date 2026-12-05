@@ -1,34 +1,132 @@
-"""Tests for the CloverPool API coordinator and value parsers."""
-import asyncio
+"""Тесты парсеров значений, координатора CloverPool API и кеша курса BTC/USD."""
 
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import aiohttp
 import pytest
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from custom_components.btc_pool_monitor import coordinator as coordinator_module
 from custom_components.btc_pool_monitor.const import (
+    COINGECKO_CACHE_TTL,
     COINGECKO_URL,
     EARN_STATS_URL,
     WORKER_STATS_URL,
 )
 from custom_components.btc_pool_monitor.coordinator import (
     BtcPoolCoordinator,
+    _async_get_btc_usd_rate,
     _clean_and_parse_float,
+    _rate_cache_is_fresh,
     _safe_float,
     _safe_int,
 )
 
-from .conftest import EARN_PAYLOAD, RATE_PAYLOAD, WORKER_PAYLOAD
+WORKER_PAYLOAD = {
+    "data": {
+        "shares_15m": "120.5",
+        "shares_1d": {"size": "118.25"},
+        "workers_active": "3",
+        "workers_inactive": "1",
+        "workers_dead": "0",
+    }
+}
+EARN_PAYLOAD = {
+    "data": {
+        "earnings_today": "150000",
+        "earnings_yesterday": "300000",
+        "total_paid": "500000000",
+        "unpaid": "250000",
+    }
+}
+RATE_PAYLOAD = {"bitcoin": {"usd": 100000}}
 
 
-def _make_coordinator(hass, **kwargs):
-    return BtcPoolCoordinator(
-        hass,
-        access_key="test-key",
-        puid="718864",
-        location="Test",
-        **kwargs,
-    )
+class FakeResponse:
+    """Ответ API без сети: статус, JSON и отметка о закрытии."""
+
+    def __init__(self, status=200, payload=None, json_error=None):
+        self.status = status
+        self._payload = payload
+        self._json_error = json_error
+        self.closed = False
+
+    async def json(self):
+        if self._json_error is not None:
+            raise self._json_error
+        return self._payload
+
+    def close(self):
+        self.closed = True
+
+
+class FakeRequest:
+    """Как aiohttp _RequestContextManager: и awaitable, и async with."""
+
+    def __init__(self, result):
+        self._result = result
+
+    def __await__(self):
+        async def _run():
+            if isinstance(self._result, BaseException):
+                raise self._result
+            return self._result
+        return _run().__await__()
+
+    async def __aenter__(self):
+        if isinstance(self._result, BaseException):
+            raise self._result
+        return self._result
+
+    async def __aexit__(self, *exc):
+        if not isinstance(self._result, BaseException):
+            self._result.close()
+        return False
+
+
+class FakeSession:
+    """Подменяет aiohttp-сессию: маршруты url -> ответ или исключение."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.calls = []
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append(url)
+        return FakeRequest(self.routes[url])
+
+
+def make_coordinator(session, fetch_rate=True):
+    # Без HA harness: создаём координатор в обход __init__,
+    # который требует hass и общую clientsession.
+    coord = BtcPoolCoordinator.__new__(BtcPoolCoordinator)
+    coord.access_key = "test-key"
+    coord.puid = "718864"
+    coord.location = "Test"
+    coord.fetch_rate = fetch_rate
+    coord._session = session
+    return coord
+
+
+def pool_routes(worker=None, earn=None, rate=None):
+    return {
+        WORKER_STATS_URL: worker if worker is not None else FakeResponse(payload=WORKER_PAYLOAD),
+        EARN_STATS_URL: earn if earn is not None else FakeResponse(payload=EARN_PAYLOAD),
+        COINGECKO_URL: rate if rate is not None else FakeResponse(payload=RATE_PAYLOAD),
+    }
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_cache():
+    """Глобальный кеш курса изолируем между тестами."""
+    coordinator_module._rate_cache["value"] = None
+    coordinator_module._rate_cache["fetched_at"] = None
+    yield
+    coordinator_module._rate_cache["value"] = None
+    coordinator_module._rate_cache["fetched_at"] = None
 
 
 @pytest.mark.parametrize(
@@ -46,12 +144,10 @@ def _make_coordinator(hass, **kwargs):
     ],
 )
 def test_clean_and_parse_float(value, expected):
-    """Parser handles numbers, strings with separators and garbage."""
     assert _clean_and_parse_float(value) == expected
 
 
 def test_safe_int_and_safe_float():
-    """Safe wrappers return defaults for missing values."""
     assert _safe_int("7") == 7
     assert _safe_int(None) == 0
     assert _safe_float(None, default=1.0) == 1.0
@@ -59,16 +155,10 @@ def test_safe_int_and_safe_float():
     assert _safe_float("2.5") == 2.5
 
 
-async def test_update_data(hass, aioclient_mock):
-    """Happy path: both endpoints plus CoinGecko are parsed correctly."""
-    aioclient_mock.get(WORKER_STATS_URL, json=WORKER_PAYLOAD)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    aioclient_mock.get(COINGECKO_URL, json=RATE_PAYLOAD)
-    coordinator = _make_coordinator(hass)
-    try:
-        data = await coordinator._async_update_data()
-    finally:
-        await coordinator.async_shutdown_safe()
+def test_update_data():
+    routes = pool_routes()
+    coord = make_coordinator(FakeSession(routes))
+    data = asyncio.run(coord._async_update_data())
 
     assert data["hashrate_15m"] == 120.5
     assert data["hashrate_24h"] == 118.25
@@ -80,81 +170,114 @@ async def test_update_data(hass, aioclient_mock):
     assert data["total_paid"] == pytest.approx(5.0)
     assert data["unpaid"] == pytest.approx(0.0025)
     assert data["btc_usd_rate"] == 100000
+    # Все ответы закрыты, соединения не утекают
+    assert all(resp.closed for resp in routes.values())
 
 
-async def test_update_data_without_rate(hass, aioclient_mock):
-    """fetch_rate=False skips CoinGecko entirely."""
-    aioclient_mock.get(WORKER_STATS_URL, json=WORKER_PAYLOAD)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    coordinator = _make_coordinator(hass, fetch_rate=False)
-    try:
-        data = await coordinator._async_update_data()
-    finally:
-        await coordinator.async_shutdown_safe()
+def test_update_data_hashrate_24h_plain_value():
+    worker = FakeResponse(payload={"data": {**WORKER_PAYLOAD["data"], "shares_1d": "99.75"}})
+    coord = make_coordinator(FakeSession(pool_routes(worker=worker)))
+    data = asyncio.run(coord._async_update_data())
+    assert data["hashrate_24h"] == 99.75
+
+
+def test_update_data_without_rate():
+    session = FakeSession(pool_routes())
+    coord = make_coordinator(session, fetch_rate=False)
+    data = asyncio.run(coord._async_update_data())
 
     assert data["btc_usd_rate"] is None
-    assert aioclient_mock.call_count == 2
+    assert session.calls == [WORKER_STATS_URL, EARN_STATS_URL]
 
 
-async def test_update_data_auth_failed(hass, aioclient_mock):
-    """401 from the pool API surfaces as ConfigEntryAuthFailed."""
-    aioclient_mock.get(WORKER_STATS_URL, status=401)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    coordinator = _make_coordinator(hass)
-    try:
-        with pytest.raises(ConfigEntryAuthFailed):
-            await coordinator._async_update_data()
-    finally:
-        await coordinator.async_shutdown_safe()
+@pytest.mark.parametrize("status", [401, 403])
+def test_update_data_auth_failed(status):
+    routes = pool_routes(worker=FakeResponse(status=status))
+    coord = make_coordinator(FakeSession(routes))
+    with pytest.raises(ConfigEntryAuthFailed):
+        asyncio.run(coord._async_update_data())
+    # Оба ответа пула закрыты; до курса дело не дошло
+    assert routes[WORKER_STATS_URL].closed
+    assert routes[EARN_STATS_URL].closed
 
 
-async def test_update_data_api_error(hass, aioclient_mock):
-    """Non-200 status raises UpdateFailed."""
-    aioclient_mock.get(WORKER_STATS_URL, status=500)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    coordinator = _make_coordinator(hass)
-    try:
-        with pytest.raises(UpdateFailed):
-            await coordinator._async_update_data()
-    finally:
-        await coordinator.async_shutdown_safe()
+def test_update_data_api_error():
+    coord = make_coordinator(FakeSession(pool_routes(worker=FakeResponse(status=500))))
+    with pytest.raises(UpdateFailed):
+        asyncio.run(coord._async_update_data())
 
 
-async def test_update_data_invalid_structure(hass, aioclient_mock):
-    """Response without a 'data' key raises UpdateFailed."""
-    aioclient_mock.get(WORKER_STATS_URL, json={})
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    coordinator = _make_coordinator(hass)
-    try:
-        with pytest.raises(UpdateFailed):
-            await coordinator._async_update_data()
-    finally:
-        await coordinator.async_shutdown_safe()
+def test_update_data_invalid_structure():
+    coord = make_coordinator(FakeSession(pool_routes(worker=FakeResponse(payload={}))))
+    with pytest.raises(UpdateFailed, match="Invalid CloverPool API response structure"):
+        asyncio.run(coord._async_update_data())
 
 
-async def test_partial_failure_closes_other_response(
-    hass, aioclient_mock, monkeypatch
-):
-    """If one request fails, the other response must still be closed."""
-    from pytest_homeassistant_custom_component.test_util.aiohttp import (
-        AiohttpClientMockResponse,
-    )
+def test_partial_failure_closes_other_response():
+    earn = FakeResponse(payload=EARN_PAYLOAD)
+    session = FakeSession(pool_routes(worker=asyncio.TimeoutError(), earn=earn))
+    coord = make_coordinator(session)
 
-    closed = []
-    original_close = AiohttpClientMockResponse.close
+    with pytest.raises(UpdateFailed, match="Request timed out"):
+        asyncio.run(coord._async_update_data())
 
-    def tracking_close(self):
-        closed.append(self)
-        return original_close(self)
+    assert earn.closed
+    # До курса дело не дошло — только два запроса к пулу
+    assert session.calls == [WORKER_STATS_URL, EARN_STATS_URL]
 
-    monkeypatch.setattr(AiohttpClientMockResponse, "close", tracking_close)
-    aioclient_mock.get(WORKER_STATS_URL, exc=asyncio.TimeoutError)
-    aioclient_mock.get(EARN_STATS_URL, json=EARN_PAYLOAD)
-    coordinator = _make_coordinator(hass)
-    try:
-        with pytest.raises(UpdateFailed):
-            await coordinator._async_update_data()
-    finally:
-        await coordinator.async_shutdown_safe()
 
-    assert len(closed) == 1
+def test_network_error_raises_update_failed():
+    coord = make_coordinator(FakeSession(pool_routes(worker=aiohttp.ClientError())))
+    with pytest.raises(UpdateFailed, match="Network error"):
+        asyncio.run(coord._async_update_data())
+
+
+def test_rate_cache_freshness():
+    now = datetime.now(timezone.utc)
+    assert not _rate_cache_is_fresh(now)
+
+    coordinator_module._rate_cache["value"] = 100000
+    coordinator_module._rate_cache["fetched_at"] = now - timedelta(seconds=COINGECKO_CACHE_TTL - 1)
+    assert _rate_cache_is_fresh(now)
+
+    coordinator_module._rate_cache["fetched_at"] = now - timedelta(seconds=COINGECKO_CACHE_TTL)
+    assert not _rate_cache_is_fresh(now)
+
+
+def test_rate_fetch_updates_cache_and_reuses_it():
+    session = FakeSession(pool_routes())
+    now = datetime.now(timezone.utc)
+
+    assert asyncio.run(_async_get_btc_usd_rate(session, now)) == 100000
+    assert coordinator_module._rate_cache["value"] == 100000
+    assert coordinator_module._rate_cache["fetched_at"] == now
+
+    # Второй вызов в пределах TTL не делает новый запрос
+    assert asyncio.run(_async_get_btc_usd_rate(session, now + timedelta(seconds=60))) == 100000
+    assert session.calls == [COINGECKO_URL]
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        FakeResponse(status=429),
+        FakeResponse(status=500),
+        FakeResponse(json_error=ValueError("bad json")),
+        aiohttp.ClientError(),
+    ],
+)
+def test_rate_failure_keeps_cached_value(route):
+    now = datetime.now(timezone.utc)
+    coordinator_module._rate_cache["value"] = 90000
+    coordinator_module._rate_cache["fetched_at"] = now - timedelta(seconds=COINGECKO_CACHE_TTL * 2)
+
+    session = FakeSession(pool_routes(rate=route))
+    assert asyncio.run(_async_get_btc_usd_rate(session, now)) == 90000
+    assert coordinator_module._rate_cache["value"] == 90000
+
+
+def test_rate_zero_is_not_cached():
+    session = FakeSession(pool_routes(rate=FakeResponse(payload={"bitcoin": {"usd": 0}})))
+    now = datetime.now(timezone.utc)
+    assert asyncio.run(_async_get_btc_usd_rate(session, now)) is None
+    assert coordinator_module._rate_cache["fetched_at"] is None
