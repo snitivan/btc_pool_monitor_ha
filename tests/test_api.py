@@ -213,6 +213,34 @@ def test_update_data_invalid_structure():
         asyncio.run(coord._async_update_data())
 
 
+@pytest.mark.parametrize("endpoint", ["worker", "earn"])
+def test_update_data_err_no_auth(endpoint):
+    # CloverPool отдаёт HTTP 200 с err_no=10020 и пустым data при мёртвом ключе
+    payload = {
+        "err_no": 10020,
+        "err_msg": "The watcher link has been deleted or the permission has expired.",
+        "data": {},
+    }
+    routes = pool_routes(**{endpoint: FakeResponse(payload=payload)})
+    session = FakeSession(routes)
+    coord = make_coordinator(session)
+
+    with pytest.raises(ConfigEntryAuthFailed, match="10020"):
+        asyncio.run(coord._async_update_data())
+
+    assert routes[WORKER_STATS_URL].closed
+    assert routes[EARN_STATS_URL].closed
+    # До курса дело не дошло
+    assert session.calls == [WORKER_STATS_URL, EARN_STATS_URL]
+
+
+def test_update_data_err_no_other():
+    earn = FakeResponse(payload={"err_no": 2, "err_msg": "Operation failed", "data": {}})
+    coord = make_coordinator(FakeSession(pool_routes(earn=earn)))
+    with pytest.raises(UpdateFailed, match="CloverPool API error 2"):
+        asyncio.run(coord._async_update_data())
+
+
 def test_partial_failure_closes_other_response():
     earn = FakeResponse(payload=EARN_PAYLOAD)
     session = FakeSession(pool_routes(worker=asyncio.TimeoutError(), earn=earn))

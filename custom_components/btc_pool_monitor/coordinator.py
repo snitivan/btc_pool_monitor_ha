@@ -14,6 +14,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    AUTH_ERR_NOS,
     COINGECKO_CACHE_TTL,
     COINGECKO_URL,
     DOMAIN,
@@ -183,6 +184,17 @@ class BtcPoolCoordinator(DataUpdateCoordinator):
             finally:
                 for resp in responses:
                     resp.close()
+
+            # HTTP 200 не означает успех: при ошибке ключа API возвращает
+            # err_no != 0 и пустой data — без этой проверки сенсоры молча
+            # показывают нули вместо ошибки.
+            for payload in (worker_data, earn_data):
+                err_no = payload.get("err_no")
+                if err_no:
+                    message = f"CloverPool API error {err_no}: {payload.get('err_msg')}"
+                    if err_no in AUTH_ERR_NOS:
+                        raise ConfigEntryAuthFailed(message)
+                    raise UpdateFailed(message)
 
             btc_usd_rate = (
                 await _async_get_btc_usd_rate(

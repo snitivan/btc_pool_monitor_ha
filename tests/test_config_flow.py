@@ -110,6 +110,21 @@ def test_validate_api_error(monkeypatch):
         run_validate(monkeypatch, FakeResponse(status=500))
 
 
+def test_validate_err_no_auth(monkeypatch):
+    payload = {
+        "err_no": 10020,
+        "err_msg": "The watcher link has been deleted or the permission has expired.",
+        "data": {},
+    }
+    with pytest.raises(InvalidAuth):
+        run_validate(monkeypatch, FakeResponse(payload=payload))
+
+
+def test_validate_err_no_other(monkeypatch):
+    with pytest.raises(CannotConnect):
+        run_validate(monkeypatch, FakeResponse(payload={"err_no": 2, "data": {}}))
+
+
 def test_validate_missing_data_key(monkeypatch):
     with pytest.raises(InvalidAuth):
         run_validate(monkeypatch, FakeResponse(payload={}))

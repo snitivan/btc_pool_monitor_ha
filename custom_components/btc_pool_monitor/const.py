@@ -25,6 +25,10 @@ COINGECKO_CACHE_TTL = 900  # 15 minutes
 # Unit for bitcoin amounts (HA core has no BTC currency constant)
 CURRENCY_BTC = "BTC"
 
+# CloverPool отвечает HTTP 200 даже при ошибке: реальный сигнал — err_no != 0
+# в JSON-конверте. 10020 = watcher link (access key) удалён или истёк.
+AUTH_ERR_NOS = {10020}
+
 # API Endpoints (CloverPool)
 BASE_URL = "https://pool.api.cloverpool.com/v1"
 WORKER_STATS_URL = f"{BASE_URL}/worker/full-stats"

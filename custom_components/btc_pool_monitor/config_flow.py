@@ -16,6 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import _write_secret_line as write_secret_line
 from .const import (
+    AUTH_ERR_NOS,
     CONF_ACCESS_KEY,
     CONF_LOCATION_NAME,
     CONF_FETCH_RATE,
@@ -83,7 +84,13 @@ async def validate_api_credentials(
             except (ValueError, aiohttp.ClientError) as err:
                 raise CannotConnect from err
 
-            # Проверяем, что API вернул валидный ответ (а не ошибку внутри JSON)
+            # Проверяем, что API вернул валидный ответ (а не ошибку внутри JSON):
+            # CloverPool отдаёт HTTP 200 с err_no != 0 при невалидном ключе.
+            err_no = result.get("err_no")
+            if err_no in AUTH_ERR_NOS:
+                raise InvalidAuth
+            if err_no:
+                raise CannotConnect
             if "data" not in result:
                 raise InvalidAuth
 
